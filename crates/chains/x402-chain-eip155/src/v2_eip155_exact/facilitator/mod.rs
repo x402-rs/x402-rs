@@ -70,14 +70,21 @@ pub struct V2Eip155ExactFacilitatorConfig {
 
 impl V2Eip155ExactFacilitatorConfig {
     /// Reads the scheme config, falling back to the defaults when it is absent
-    /// or does not deserialize. A present but malformed `attribution_tag` is an
-    /// error: a facilitator asked to tag its settlements must not run untagged.
+    /// or does not deserialize. A config that sets `attribution_tag` gets no
+    /// fallback: if it does not deserialize, or the tag is malformed, that is an
+    /// error, because a facilitator asked to tag its settlements must not run untagged.
     pub fn from_json(
         config: Option<serde_json::Value>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let config: Self = config
-            .and_then(|config| Self::deserialize(config).ok())
-            .unwrap_or_default();
+        let declares_tag = config
+            .as_ref()
+            .and_then(|config| config.get("attribution_tag"))
+            .is_some_and(|tag| !tag.is_null());
+        let config: Self = match config.map(Self::deserialize).transpose() {
+            Ok(config) => config.unwrap_or_default(),
+            Err(err) if declares_tag => return Err(format!("invalid scheme config: {err}").into()),
+            Err(_) => Self::default(),
+        };
         if let Some(tag) = config.attribution_tag.as_deref()
             && !is_valid_code(tag)
         {
@@ -341,6 +348,34 @@ mod tests {
             })))
             .expect_err("malformed tag must be rejected");
             assert!(err.to_string().contains("invalid attribution_tag"), "{err}");
+        }
+    }
+
+    #[test]
+    fn config_with_a_tag_does_not_fall_back_when_it_fails_to_deserialize() {
+        for config in [
+            json!({ "attribution_tag": 123, "eip2612_gas_sponsoring": true }),
+            json!({ "attribution_tag": "celo_facil", "eip2612_gas_sponsoring": "true" }),
+        ] {
+            let err = V2Eip155ExactFacilitatorConfig::from_json(Some(config.clone()))
+                .expect_err("a config that sets a tag must not run untagged");
+            assert!(
+                err.to_string().contains("invalid scheme config"),
+                "{config}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_without_a_tag_keeps_the_fallback_when_it_fails_to_deserialize() {
+        for config in [
+            json!({ "eip2612_gas_sponsoring": "true" }),
+            json!({ "attribution_tag": null, "eip2612_gas_sponsoring": "true" }),
+            json!("not an object"),
+        ] {
+            let config = V2Eip155ExactFacilitatorConfig::from_json(Some(config)).unwrap();
+            assert!(!config.eip2612_gas_sponsoring);
+            assert_eq!(config.attribution_tag, None);
         }
     }
 

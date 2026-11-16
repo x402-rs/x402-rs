@@ -131,7 +131,9 @@ transaction calldata, carrying `attribution_tag` as `w` and the `a` / `s` codes
 found in the payment's `builder-code` extension.
 
 - `attribution_tag` must match `^[a-z0-9_]{1,32}$`. A malformed value is a
-  configuration error: the scheme handler is not registered.
+  configuration error: the scheme handler is not registered. The same applies
+  when `attribution_tag` is set and another field of the scheme config fails
+  to parse, so a facilitator asked to tag never runs untagged.
 - `a` and `s` come from the request. A code that fails the pattern is left out
   and the payment settles anyway. At most 10 service codes are written.
 - With `attribution_tag` set, `/supported` lists `builder-code` under
