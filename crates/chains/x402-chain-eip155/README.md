@@ -88,7 +88,7 @@ let settle_response = facilitator.settle( & settle_request).await?;
 
 ## Supported Networks
 
-The crate includes built-in support for many EVM networks through the `KnownNetworkEip155` trait:
+The crate includes built-in helpers for many EVM networks:
 
 - **Base** (mainnet and Sepolia testnet)
 - **Polygon** (mainnet and Amoy testnet)
@@ -106,14 +106,14 @@ Known token deployment helpers include USDC on supported USDC networks and SBC o
 
 ### Sonic Native USDC
 
-Use `ChainId::sonic()` for `eip155:146` and `USDC::sonic()` for
+Import `KnownSonicEip155` to use `ChainId::sonic()` for `eip155:146` and `USDC::sonic()` for
 [Circle's native USDC](https://developers.circle.com/stablecoins/usdc-contract-addresses)
 at `0x29219dd400f2Bf60E5a23d13Be72B486D4038894`. It uses 6 decimals and EIP-3009
 with EIP-712 name `USDC` and version `2`.
 
 ```rust
 use alloy_primitives::address;
-use x402_chain_eip155::{KnownNetworkEip155, V2Eip155Exact};
+use x402_chain_eip155::{KnownSonicEip155, V2Eip155Exact};
 use x402_types::networks::USDC;
 
 let price_tag = V2Eip155Exact::price_tag(

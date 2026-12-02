@@ -58,9 +58,6 @@ pub trait KnownNetworkEip155<A> {
     /// Returns the instance for Sei testnet (eip155:1328)
     fn sei_testnet() -> A;
 
-    /// Returns the instance for Sonic mainnet (eip155:146)
-    fn sonic() -> A;
-
     /// Returns the instance for XDC Network (eip155:50)
     fn xdc() -> A;
 
@@ -78,6 +75,20 @@ pub trait KnownNetworkEip155<A> {
 
     /// Returns the instance for Celo testnet (eip155:11142220)
     fn celo_sepolia() -> A;
+}
+
+/// Helpers for Sonic mainnet chain identifiers and native USDC.
+///
+/// ```
+/// use x402_chain_eip155::KnownSonicEip155;
+/// use x402_types::{chain::ChainId, networks::USDC};
+///
+/// assert_eq!(ChainId::sonic().to_string(), "eip155:146");
+/// assert_eq!(USDC::sonic().parse("0.01").unwrap().amount.to_string(), "10000");
+/// ```
+pub trait KnownSonicEip155<A> {
+    /// Returns the instance for Sonic mainnet (eip155:146).
+    fn sonic() -> A;
 }
 
 /// Trait providing SBC deployments on EIP-155 networks where SBC is a known payment asset.
@@ -132,10 +143,6 @@ impl KnownNetworkEip155<ChainId> for ChainId {
         ChainId::new("eip155", "1328")
     }
 
-    fn sonic() -> ChainId {
-        ChainId::new("eip155", "146")
-    }
-
     fn xdc() -> ChainId {
         ChainId::new("eip155", "50")
     }
@@ -158,6 +165,12 @@ impl KnownNetworkEip155<ChainId> for ChainId {
 
     fn celo_sepolia() -> ChainId {
         ChainId::new("eip155", "11142220")
+    }
+}
+
+impl KnownSonicEip155<ChainId> for ChainId {
+    fn sonic() -> ChainId {
+        ChainId::new("eip155", "146")
     }
 }
 
@@ -258,18 +271,6 @@ impl KnownNetworkEip155<Eip155TokenDeployment> for USDC {
         }
     }
 
-    fn sonic() -> Eip155TokenDeployment {
-        Eip155TokenDeployment {
-            chain_reference: Eip155ChainReference::new(146),
-            address: alloy_primitives::address!("0x29219dd400f2Bf60E5a23d13Be72B486D4038894"),
-            decimals: 6,
-            transfer_method: AssetTransferMethod::Eip3009 {
-                name: "USDC".into(),
-                version: "2".into(),
-            },
-        }
-    }
-
     fn xdc() -> Eip155TokenDeployment {
         Eip155TokenDeployment {
             chain_reference: Eip155ChainReference::new(50),
@@ -334,6 +335,20 @@ impl KnownNetworkEip155<Eip155TokenDeployment> for USDC {
         Eip155TokenDeployment {
             chain_reference: Eip155ChainReference::new(11142220),
             address: alloy_primitives::address!("0x01C5C0122039549AD1493B8220cABEdD739BC44E"),
+            decimals: 6,
+            transfer_method: AssetTransferMethod::Eip3009 {
+                name: "USDC".into(),
+                version: "2".into(),
+            },
+        }
+    }
+}
+
+impl KnownSonicEip155<Eip155TokenDeployment> for USDC {
+    fn sonic() -> Eip155TokenDeployment {
+        Eip155TokenDeployment {
+            chain_reference: Eip155ChainReference::new(146),
+            address: alloy_primitives::address!("0x29219dd400f2Bf60E5a23d13Be72B486D4038894"),
             decimals: 6,
             transfer_method: AssetTransferMethod::Eip3009 {
                 name: "USDC".into(),

@@ -232,7 +232,7 @@ impl<'de> Deserialize<'de> for ChainsConfig {
 #[cfg(all(test, feature = "chain-eip155"))]
 mod tests {
     use super::*;
-    use x402_chain_eip155::KnownNetworkEip155;
+    use x402_chain_eip155::{KnownNetworkEip155, KnownSonicEip155};
 
     #[test]
     fn sonic_example_loads_with_v2_exact_only() {
