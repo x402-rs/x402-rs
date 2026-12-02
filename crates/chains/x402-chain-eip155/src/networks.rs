@@ -58,6 +58,9 @@ pub trait KnownNetworkEip155<A> {
     /// Returns the instance for Sei testnet (eip155:1328)
     fn sei_testnet() -> A;
 
+    /// Returns the instance for Sonic mainnet (eip155:146)
+    fn sonic() -> A;
+
     /// Returns the instance for XDC Network (eip155:50)
     fn xdc() -> A;
 
@@ -127,6 +130,10 @@ impl KnownNetworkEip155<ChainId> for ChainId {
 
     fn sei_testnet() -> ChainId {
         ChainId::new("eip155", "1328")
+    }
+
+    fn sonic() -> ChainId {
+        ChainId::new("eip155", "146")
     }
 
     fn xdc() -> ChainId {
@@ -251,6 +258,18 @@ impl KnownNetworkEip155<Eip155TokenDeployment> for USDC {
         }
     }
 
+    fn sonic() -> Eip155TokenDeployment {
+        Eip155TokenDeployment {
+            chain_reference: Eip155ChainReference::new(146),
+            address: alloy_primitives::address!("0x29219dd400f2Bf60E5a23d13Be72B486D4038894"),
+            decimals: 6,
+            transfer_method: AssetTransferMethod::Eip3009 {
+                name: "USDC".into(),
+                version: "2".into(),
+            },
+        }
+    }
+
     fn xdc() -> Eip155TokenDeployment {
         Eip155TokenDeployment {
             chain_reference: Eip155ChainReference::new(50),
@@ -353,6 +372,45 @@ impl KnownSbcEip155 for SBC {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sonic_usdc_domain_matches_token_contract() {
+        let usdc = USDC::sonic();
+        let AssetTransferMethod::Eip3009 { name, version } = usdc.transfer_method else {
+            panic!("Sonic USDC must use EIP-3009");
+        };
+        let domain = alloy_sol_types::eip712_domain! {
+            name: name,
+            version: version,
+            chain_id: usdc.chain_reference.inner(),
+            verifying_contract: usdc.address,
+        };
+
+        // DOMAIN_SEPARATOR() read from Sonic's native USDC proxy.
+        assert_eq!(
+            domain.separator(),
+            alloy_primitives::b256!(
+                "47ff53f4cb866f027068ac56dedd98f6818c3ea4f1f60a1850d746944543ac12"
+            )
+        );
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn sonic_usdc_builds_v2_exact_requirements() {
+        let price = USDC::sonic().parse("0.01").unwrap();
+        let price_tag = crate::V2Eip155Exact::price_tag(
+            alloy_primitives::address!("0x1111111111111111111111111111111111111111"),
+            price,
+        );
+        let requirements: crate::v2_eip155_exact::PaymentRequirements =
+            serde_json::from_value(serde_json::to_value(price_tag.requirements).unwrap()).unwrap();
+
+        assert_eq!(requirements.network, ChainId::sonic());
+        assert_eq!(requirements.amount.to_string(), "10000");
+        assert_eq!(requirements.asset.0, USDC::sonic().address);
+        assert_eq!(requirements.extra, USDC::sonic().transfer_method);
+    }
 
     #[test]
     fn sbc_radius_deployments_use_permit2() {

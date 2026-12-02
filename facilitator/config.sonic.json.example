@@ -1,0 +1,12 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "chains": {
+    "eip155:146": {
+      "eip1559": true,
+      "signers": ["$FACILITATOR_PRIVATE_KEY"],
+      "rpc": [{ "http": "$SONIC_RPC_URL" }]
+    }
+  },
+  "schemes": [{ "id": "v2-eip155-exact", "chains": "eip155:146" }]
+}
