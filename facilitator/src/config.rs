@@ -228,3 +228,30 @@ impl<'de> Deserialize<'de> for ChainsConfig {
         deserializer.deserialize_map(ChainsVisitor)
     }
 }
+
+#[cfg(all(test, feature = "chain-eip155"))]
+mod tests {
+    use super::*;
+    use x402_chain_eip155::{KnownNetworkEip155, KnownSonicEip155};
+
+    #[test]
+    fn sonic_example_loads_with_v2_exact_only() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../config.sonic.json.example")).unwrap();
+        json["chains"]["eip155:146"]["signers"] = serde_json::json!([
+            "0x0000000000000000000000000000000000000000000000000000000000000001"
+        ]);
+        json["chains"]["eip155:146"]["rpc"][0]["http"] = serde_json::json!("http://localhost:8545");
+        let config: Config = serde_json::from_value(json).unwrap();
+
+        assert_eq!(config.chains().len(), 1);
+        let chains = serde_json::to_value(config.chains()).unwrap();
+        assert!(chains.get(ChainId::sonic().to_string()).is_some());
+        assert_eq!(config.schemes().len(), 1);
+        let scheme = &config.schemes()[0];
+        assert!(scheme.enabled);
+        assert_eq!(scheme.id, "v2-eip155-exact");
+        assert!(scheme.chains.matches(&ChainId::sonic()));
+        assert!(!scheme.chains.matches(&ChainId::base()));
+    }
+}
