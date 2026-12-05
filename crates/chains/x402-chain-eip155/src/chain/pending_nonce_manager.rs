@@ -84,11 +84,68 @@ impl PendingNonceManager {
     /// By resetting to the sentinel value, the next call to `get_next_nonce` will query
     /// the RPC provider using `.pending()`, which includes mempool transactions.
     pub async fn reset_nonce(&self, address: Address) {
-        if let Some(nonce_lock) = self.nonces.get(&address) {
+        // Clone the Arc and drop the DashMap guard before awaiting the mutex. Holding the
+        // shard guard across the await blocks `entry()` callers on their worker threads,
+        // which can stall the whole runtime under concurrent settlements.
+        let nonce_lock = self.nonces.get(&address).map(|r| Arc::clone(r.value()));
+        if let Some(nonce_lock) = nonce_lock {
             let mut nonce = nonce_lock.lock().await;
             *nonce = u64::MAX; // NONE sentinel - will trigger fresh query
             #[cfg(feature = "telemetry")]
             tracing::debug!(%address, "reset nonce cache, will requery on next use");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// `reset_nonce` must not hold the DashMap shard guard while it waits for the
+    /// per-address mutex. If it does, a concurrent `entry()` for the same address
+    /// blocks its worker thread on the shard lock, and once every worker is blocked
+    /// the task holding the mutex can never run again: the whole runtime stalls.
+    #[test]
+    fn reset_nonce_does_not_hold_shard_guard_across_await() {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let mgr = PendingNonceManager::default();
+                let addr = Address::repeat_byte(0x11);
+                let slot = Arc::clone(
+                    mgr.nonces
+                        .entry(addr)
+                        .or_insert_with(|| Arc::new(Mutex::new(7)))
+                        .value(),
+                );
+                // A send in flight holds the per-address mutex.
+                let held = slot.lock().await;
+
+                // A failed send resets the nonce and waits for that mutex.
+                let m = mgr.clone();
+                let reset = tokio::spawn(async move { m.reset_nonce(addr).await });
+                tokio::time::sleep(Duration::from_millis(20)).await;
+
+                // Another request reaches get_next_nonce, which calls entry() on the
+                // same shard. With the bug this blocks the only worker thread forever.
+                let _ = mgr
+                    .nonces
+                    .entry(addr)
+                    .or_insert_with(|| Arc::new(Mutex::new(0)));
+
+                drop(held);
+                reset.await.unwrap();
+                assert_eq!(*slot.lock().await, u64::MAX);
+            });
+            done_tx.send(()).unwrap();
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("runtime stalled: reset_nonce held the DashMap guard across an await");
     }
 }
