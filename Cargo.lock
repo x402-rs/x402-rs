@@ -13979,6 +13979,7 @@ dependencies = [
  "reqwest 0.13.4",
  "reqwest-middleware 0.5.2",
  "serde_json",
+ "tokio",
  "tracing",
  "x402-chain-eip155",
  "x402-types",

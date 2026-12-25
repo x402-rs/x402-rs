@@ -259,15 +259,17 @@ where
         #[cfg(feature = "telemetry")]
         info!(url = ?res.url(), "Received 402 Payment Required, processing payment");
 
+        // Signing may prompt the user, so first make sure the request can be retried
+        let mut retry = retry_req.ok_or(rqm::Error::Middleware(
+            X402Error::RequestNotCloneable.into(),
+        ))?;
+
         let headers = self
             .make_payment_headers(res)
             .await
             .map_err(|e| rqm::Error::Middleware(e.into()))?;
 
         // Retry with payment
-        let mut retry = retry_req.ok_or(rqm::Error::Middleware(
-            X402Error::RequestNotCloneable.into(),
-        ))?;
         retry.headers_mut().extend(headers);
 
         #[cfg(feature = "telemetry")]
@@ -313,4 +315,126 @@ pub async fn parse_payment_required(response: Response) -> Option<proto::Payment
     debug!("Could not parse payment required from response");
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::Body;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use x402_types::chain::ChainId;
+    use x402_types::scheme::X402SchemeId;
+    use x402_types::scheme::client::PaymentCandidateSigner;
+
+    /// Scheme client that accepts any offer and counts how often it is asked to sign.
+    struct CountingScheme(Arc<AtomicUsize>);
+
+    impl X402SchemeId for CountingScheme {
+        fn namespace(&self) -> &str {
+            "eip155"
+        }
+
+        fn scheme(&self) -> &str {
+            "exact"
+        }
+    }
+
+    impl X402SchemeClient for CountingScheme {
+        fn accept(&self, _payment_required: &proto::PaymentRequired) -> Vec<PaymentCandidate> {
+            vec![PaymentCandidate {
+                chain_id: ChainId::new("eip155", "8453"),
+                asset: "asset".to_string(),
+                amount: Default::default(),
+                scheme: "exact".to_string(),
+                x402_version: 2,
+                pay_to: "seller".to_string(),
+                signer: Box::new(CountingSigner(self.0.clone())),
+            }]
+        }
+    }
+
+    struct CountingSigner(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl PaymentCandidateSigner for CountingSigner {
+        async fn sign_payment(&self) -> Result<String, X402Error> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok("signed".to_string())
+        }
+    }
+
+    /// Terminal middleware standing in for the server: 200 for paid requests and
+    /// for `/free`, 402 otherwise.
+    struct StubServer;
+
+    #[async_trait::async_trait]
+    impl rqm::Middleware for StubServer {
+        async fn handle(
+            &self,
+            req: Request,
+            _extensions: &mut Extensions,
+            _next: rqm::Next<'_>,
+        ) -> rqm::Result<Response> {
+            let paid = req.headers().contains_key("Payment-Signature");
+            let response = if paid || req.url().path() == "/free" {
+                http::Response::builder().status(StatusCode::OK)
+            } else {
+                let offer = Base64Bytes::encode(r#"{"x402Version":2,"accepts":[]}"#);
+                http::Response::builder()
+                    .status(StatusCode::PAYMENT_REQUIRED)
+                    .header("Payment-Required", offer.to_string())
+            };
+            Ok(response.body("").unwrap().into())
+        }
+    }
+
+    /// Posts `body` to `path` and returns the result with the number of signatures made.
+    async fn post(path: &str, body: Body) -> (rqm::Result<Response>, usize) {
+        let signatures = Arc::new(AtomicUsize::new(0));
+        let client = rqm::ClientBuilder::new(reqwest::Client::new())
+            .with(X402Client::new().register(CountingScheme(signatures.clone())))
+            .with(StubServer)
+            .build();
+        let result = client
+            .post(format!("http://localhost{path}"))
+            .body(body)
+            .send()
+            .await;
+        (result, signatures.load(Ordering::SeqCst))
+    }
+
+    /// `Body::wrap` always yields a streaming body, which cannot be cloned.
+    fn streaming_body() -> Body {
+        Body::wrap(Body::from("payload"))
+    }
+
+    #[tokio::test]
+    async fn streaming_body_is_rejected_before_signing() {
+        let (result, signatures) = post("/paid", streaming_body()).await;
+
+        let rqm::Error::Middleware(err) = result.unwrap_err() else {
+            panic!("expected a middleware error");
+        };
+        assert!(matches!(
+            err.downcast_ref::<X402Error>(),
+            Some(X402Error::RequestNotCloneable)
+        ));
+        assert_eq!(signatures, 0);
+    }
+
+    #[tokio::test]
+    async fn streaming_body_is_allowed_when_no_payment_is_required() {
+        let (result, signatures) = post("/free", streaming_body()).await;
+
+        assert_eq!(result.unwrap().status(), StatusCode::OK);
+        assert_eq!(signatures, 0);
+    }
+
+    #[tokio::test]
+    async fn replayable_body_is_signed_once_and_retried() {
+        let (result, signatures) = post("/paid", Body::from("payload")).await;
+
+        assert_eq!(result.unwrap().status(), StatusCode::OK);
+        assert_eq!(signatures, 1);
+    }
 }
